@@ -1,5 +1,7 @@
 # Hondius
 
+[![Maven Central](https://img.shields.io/maven-central/v/org.adelheid/hondius-container?label=Maven%20Central)](https://central.sonatype.com/artifact/org.adelheid/hondius-container)
+
 The `.akm` map format and the `.akp` palette format of [Adelkrieg](https://adelkrieg.com), a browser-based multiplayer
 territory strategy game: their specifications, and the Kotlin Multiplatform libraries that read and write them.
 

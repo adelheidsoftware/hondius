@@ -55,6 +55,7 @@ class ConformanceTest {
 		lines = listOf(AkmLine(intArrayOf(320, 80, 360, 200, 400, 400))),
 		layers = listOf(
 			Fixtures.layer("terrain", 5),
+			AkmLayer(LayerRole.BELOW, "relief", 20, 0, 0, 100, 80, ImageFormat.AVIF, AkmImage.Inline(Fixtures.avif())),
 			AkmLayer(LayerRole.LABEL_ART, "labels", 30, 10, 10, 50, 40, ImageFormat.WEBP, AkmImage.Inline(Fixtures.webp()), BlendMode.MULTIPLY, 200),
 			Fixtures.layer("frame", 40, LayerRole.ABOVE, AkmImage.External(ByteArray(32) { it.toByte() }, 123_456L, listOf("art/frame.png"))),
 		),
@@ -166,7 +167,7 @@ class ConformanceTest {
 
 	private val noConnections = connections()
 
-	private fun layer(zOrder: Int, role: Int = 0, png: ByteArray = Fixtures.png()): Chunk = Chunk("LAYR", 0, payload {
+	private fun layer(zOrder: Int, role: Int = 0, image: ByteArray = Fixtures.png(), format: Int = 0): Chunk = Chunk("LAYR", 0, payload {
 		writeByte(role)
 		writeString("art")
 		writeU16(zOrder)
@@ -176,10 +177,10 @@ class ConformanceTest {
 		writeUvarint(0)
 		writeUvarint(100)
 		writeUvarint(80)
+		writeByte(format)
 		writeByte(0)
-		writeByte(0)
-		writeUvarint(png.size)
-		writeBytes(png)
+		writeUvarint(image.size)
+		writeBytes(image)
 	})
 
 	private fun invalidCases(): List<Triple<String, FormatError, ByteArray>> {
@@ -208,7 +209,10 @@ class ConformanceTest {
 			Triple("empty-shape-chunk", FormatError.NOT_CANONICAL, file(oneSquare, noConnections, Chunk("SHAP", 0, byteArrayOf(0, 0)))),
 			Triple("layers-out-of-z-order", FormatError.NOT_CANONICAL, file(oneSquare, noConnections, layer(20), layer(10))),
 			Triple("layer-below-not-under-layer-above", FormatError.BAD_VALUE, file(oneSquare, noConnections, layer(10, role = 1), layer(10, role = 0))),
-			Triple("png-with-a-text-chunk", FormatError.BAD_IMAGE, file(oneSquare, noConnections, layer(10, png = Fixtures.png("tEXt")))),
+			Triple("png-with-a-text-chunk", FormatError.BAD_IMAGE, file(oneSquare, noConnections, layer(10, image = Fixtures.png("tEXt")))),
+			Triple("avif-with-an-exif-item", FormatError.BAD_IMAGE, file(oneSquare, noConnections, layer(10, image = Fixtures.avif(Fixtures.avifItem(2, "Exif")), format = 2))),
+			Triple("avif-with-an-xmp-item", FormatError.BAD_IMAGE, file(oneSquare, noConnections, layer(10, image = Fixtures.avif(Fixtures.avifItem(2, "mime", "application/rdf+xml")), format = 2))),
+			Triple("avif-with-a-movie-box", FormatError.BAD_IMAGE, file(oneSquare, noConnections, layer(10, image = Fixtures.avif() + Fixtures.box("moov", ByteArray(8)), format = 2))),
 			Triple("authority-no-author-uses", FormatError.NOT_CANONICAL, file(oneSquare, noConnections, meta = payload {
 				writeUvarint(3)
 				val authors = payload { writeUvarint(1); writeString("unused.example"); writeUvarint(1); writeByte(0); writeString("Someone") }

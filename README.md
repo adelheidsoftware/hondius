@@ -27,16 +27,13 @@ the specifications. The container and the two codecs are plain Kotlin with no de
 The codecs read and write version 2.0 of the formats. Version 1 files (`spec/v1/`) and the legacy `.rkm` and `.rkp`
 files are read by the two converters, which turn them into version 2.0.
 
-One rule of the map format is not enforced in full: an inline AVIF image is checked for its file type only, not for
-the metadata an image may not carry. PNG and WebP images are checked completely.
-
 ## Installation
 
 The libraries are on Maven Central under `org.adelheid`, one artifact per module, all with the same version:
 
 ```kotlin
 dependencies {
-	implementation("org.adelheid:hondius-akm:1.0.0")
+	implementation("org.adelheid:hondius-akm:1.1.0")
 }
 ```
 

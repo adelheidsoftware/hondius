@@ -209,7 +209,9 @@ An image holds pixels and what is needed to decode them, and nothing about who m
 
 - PNG: the chunks `IHDR`, `PLTE`, `IDAT`, `IEND`, `tRNS` and `sRGB` only. No animation.
 - WebP: the chunks `VP8 `, `VP8L`, `VP8X` and `ALPH` only. That leaves out `EXIF`, `XMP `, `ICCP` and animation.
-- AVIF: no Exif or XMP item and no image sequence.
+- AVIF: no Exif or XMP item and no image sequence. An Exif item is an item of the type `Exif`; an XMP item is an
+  item of the type `mime` whose content type is `application/rdf+xml`, in any letter case. A file is an image
+  sequence when it lists the brand `avis` or holds a `moov` or `moof` box.
 
 A writer MUST strip anything else. A reader that inspects images MUST reject one that carries it.
 

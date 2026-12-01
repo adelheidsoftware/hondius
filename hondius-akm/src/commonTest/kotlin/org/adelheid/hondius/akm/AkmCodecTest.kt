@@ -49,6 +49,27 @@ internal object Fixtures {
 		return "RIFF".encodeToByteArray() + byteArrayOf(size.toByte(), (size shr 8).toByte(), 0, 0) + body
 	}
 
+	/** A box of an ISO base media file: its size, its type and its content. */
+	fun box(type: String, vararg content: ByteArray): ByteArray {
+		val body = content.fold(ByteArray(0)) { all, part -> all + part }
+		val size = 8 + body.size
+		return byteArrayOf((size ushr 24).toByte(), (size ushr 16).toByte(), (size ushr 8).toByte(), size.toByte()) + type.encodeToByteArray() + body
+	}
+
+	/** An item entry of version 2: its id, its type and an empty name, then its content type when it is a `mime` item. */
+	fun avifItem(id: Int, type: String, contentType: String? = null): ByteArray = box(
+		"infe", byteArrayOf(2, 0, 0, 0, 0, id.toByte(), 0, 0), type.encodeToByteArray(), byteArrayOf(0),
+		contentType?.let { it.encodeToByteArray() + byteArrayOf(0) } ?: ByteArray(0),
+	)
+
+	/** The boxes that say what an AVIF file is and which items it holds. */
+	fun avifHead(vararg entries: ByteArray): ByteArray =
+		box("ftyp", "avif".encodeToByteArray(), ByteArray(4), "avifmif1miaf".encodeToByteArray()) +
+			box("meta", ByteArray(4), box("hdlr", ByteArray(4)), box("iinf", byteArrayOf(0, 0, 0, 0, 0, entries.size.toByte()), *entries))
+
+	/** The smallest thing with the structure of an AVIF file: one picture item, with further item entries beside it. */
+	fun avif(vararg furtherEntries: ByteArray): ByteArray = avifHead(avifItem(1, "av01"), *furtherEntries) + box("mdat", byteArrayOf(1, 2, 3, 4))
+
 	fun layer(name: String, zOrder: Int, role: LayerRole = LayerRole.BELOW, image: AkmImage = AkmImage.Inline(png())): AkmLayer =
 		AkmLayer(role, name, zOrder, 0, 0, 100, 80, ImageFormat.PNG, image)
 }
@@ -227,10 +248,75 @@ class AkmCodecTest {
 			assertFormatError(FormatError.BAD_IMAGE) { build(ImageFormat.WEBP, Fixtures.webp(chunk)) }
 		}
 		assertFormatError(FormatError.BAD_IMAGE) { build(ImageFormat.AVIF, Fixtures.png()) }
-		val avif = byteArrayOf(0, 0, 0, 20) + "ftypavif".encodeToByteArray() + ByteArray(4) + "mif1".encodeToByteArray()
-		build(ImageFormat.AVIF, avif)
+		build(ImageFormat.AVIF, Fixtures.avif())
 		val sequence = byteArrayOf(0, 0, 0, 20) + "ftypavis".encodeToByteArray() + ByteArray(4) + "avif".encodeToByteArray()
 		assertFormatError(FormatError.BAD_IMAGE) { build(ImageFormat.AVIF, sequence) }
+	}
+
+	@Test
+	fun anAvifImageHoldsNoExifNoXmpAndNoSequence() {
+		fun check(data: ByteArray) = AkmMap(
+			100, 80, listOf(Fixtures.territory(1, Fixtures.square(0, 0, 160))),
+			layers = listOf(AkmLayer(LayerRole.BELOW, "art", 5, 0, 0, 100, 80, ImageFormat.AVIF, AkmImage.Inline(data))),
+		)
+		val xmp = "application/rdf+xml"
+		// What an image may hold: its picture, a second picture such as its transparency, and a MIME item that is not XMP
+		check(Fixtures.avif())
+		check(Fixtures.avif(Fixtures.avifItem(2, "av01"), Fixtures.avifItem(3, "mime", "text/plain")))
+
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif(Fixtures.avifItem(2, "Exif"))) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif(Fixtures.avifItem(2, "mime", xmp))) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif(Fixtures.avifItem(2, "mime", "Application/RDF+XML"))) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif() + Fixtures.box("moov", ByteArray(8))) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif() + Fixtures.box("moof", ByteArray(8))) }
+
+		// An entry is found by walking the list's boxes, so one past the count the list states is found too
+		val pastTheCount = Fixtures.box("iinf", byteArrayOf(0, 0, 0, 0, 0, 1), Fixtures.avifItem(1, "av01"), Fixtures.avifItem(2, "Exif"))
+		val ftyp = Fixtures.box("ftyp", "avif".encodeToByteArray(), ByteArray(4), "avifmif1miaf".encodeToByteArray())
+		assertFormatError(FormatError.BAD_IMAGE) { check(ftyp + Fixtures.box("meta", ByteArray(4), pastTheCount)) }
+
+		// The other versions of an item entry: 0 and 1 with a content type and no item type, 3 with an id of 32 bits
+		fun entry(version: Int, vararg content: ByteArray) = Fixtures.box("infe", byteArrayOf(version.toByte(), 0, 0, 0), *content)
+		val idAndProtection = ByteArray(4)
+		val noName = byteArrayOf(0)
+		check(Fixtures.avif(entry(0, idAndProtection, noName, "image/jpeg".encodeToByteArray() + noName)))
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif(entry(0, idAndProtection, noName, xmp.encodeToByteArray() + noName))) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif(entry(1, idAndProtection, noName, xmp.encodeToByteArray() + noName))) }
+		check(Fixtures.avif(entry(3, ByteArray(6), "av01".encodeToByteArray(), noName)))
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif(entry(3, ByteArray(6), "Exif".encodeToByteArray(), noName))) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif(entry(3, ByteArray(6), "mime".encodeToByteArray(), noName, xmp.encodeToByteArray() + noName))) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif(entry(4, ByteArray(6), "av01".encodeToByteArray(), noName))) }
+	}
+
+	@Test
+	fun anAvifImageIsReadBoxByBoxToItsEnd() {
+		fun check(data: ByteArray) = AkmMap(
+			100, 80, listOf(Fixtures.territory(1, Fixtures.square(0, 0, 160))),
+			layers = listOf(AkmLayer(LayerRole.BELOW, "art", 5, 0, 0, 100, 80, ImageFormat.AVIF, AkmImage.Inline(data))),
+		)
+		val head = Fixtures.avifHead(Fixtures.avifItem(1, "av01"))
+		val pixels = byteArrayOf(1, 2, 3, 4)
+
+		// The last box may leave its size out, and a box may give its size in 64 bits
+		check(head + byteArrayOf(0, 0, 0, 0) + "mdat".encodeToByteArray() + pixels)
+		check(head + byteArrayOf(0, 0, 0, 1) + "mdat".encodeToByteArray() + byteArrayOf(0, 0, 0, 0, 0, 0, 0, 20) + pixels)
+
+		// A file that is its type alone, or holds no list of items
+		val ftyp = Fixtures.box("ftyp", "avif".encodeToByteArray(), ByteArray(4), "avifmif1miaf".encodeToByteArray())
+		assertFormatError(FormatError.BAD_IMAGE) { check(ftyp) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(ftyp + Fixtures.box("meta", ByteArray(4), Fixtures.box("hdlr", ByteArray(4)))) }
+
+		// Boxes that say they are longer than what holds them, shorter than their own header, or without a size inside another
+		val whole = Fixtures.avif()
+		assertFormatError(FormatError.BAD_IMAGE) { check(whole.copyOfRange(0, whole.size - 1)) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(whole + byteArrayOf(0, 0, 0, 4) + "free".encodeToByteArray()) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(whole + byteArrayOf(0, 0, 0, 1) + "mdat".encodeToByteArray() + byteArrayOf(0, 0, 0, 1, 0, 0, 0, 20) + pixels) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(ftyp + Fixtures.box("meta", ByteArray(4), byteArrayOf(0, 0, 0, 0) + "iinf".encodeToByteArray() + ByteArray(6))) }
+		assertFormatError(FormatError.BAD_IMAGE) { check(ftyp + Fixtures.box("meta", ByteArray(2))) }
+
+		// An entry whose name or content type never ends
+		val endless = Fixtures.box("infe", byteArrayOf(2, 0, 0, 0, 0, 2, 0, 0), "mime".encodeToByteArray(), byteArrayOf(0), "application/rdf".encodeToByteArray())
+		assertFormatError(FormatError.BAD_IMAGE) { check(Fixtures.avif(endless)) }
 	}
 
 	// --- Bytes that break a rule. Each test replaces one chunk of a valid file with a payload written by hand. ---
